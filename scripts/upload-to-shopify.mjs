@@ -74,10 +74,40 @@ async function stagedUpload(fileSize) {
 }
 
 async function putFile(target, buffer) {
-  const form = new FormData();
-  for (const p of target.parameters) form.append(p.name, p.value);
-  form.append("file", new Blob([buffer], { type: "text/csv" }), FILENAME);
-  const res = await fetch(target.url, { method: "POST", body: form });
+  // Built manually rather than via the runtime's FormData: Google Cloud Storage's
+  // signed POST policy is strict about exact multipart byte layout, and undici's
+  // built-in FormData has been reported to trip SignatureDoesNotMatch against GCS.
+  const boundary = `----shopifyfeed${Date.now()}${Math.random().toString(16).slice(2)}`;
+  const parts = [];
+
+  for (const p of target.parameters) {
+    parts.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${p.name}"\r\n\r\n${p.value}\r\n`,
+        "utf8"
+      )
+    );
+  }
+
+  parts.push(
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${FILENAME}"\r\nContent-Type: text/csv\r\n\r\n`,
+      "utf8"
+    )
+  );
+  parts.push(buffer);
+  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`, "utf8"));
+
+  const body = Buffer.concat(parts);
+
+  const res = await fetch(target.url, {
+    method: "POST",
+    headers: {
+      "Content-Type": `multipart/form-data; boundary=${boundary}`,
+      "Content-Length": String(body.length),
+    },
+    body,
+  });
   if (!res.ok) throw new Error(`Upload to staged target failed: ${res.status} ${await res.text()}`);
 }
 

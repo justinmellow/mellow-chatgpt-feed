@@ -1,0 +1,8 @@
+{
+  "name": "mellow-chatgpt-feed",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "form-data": "^4.0.0"
+  }
+}

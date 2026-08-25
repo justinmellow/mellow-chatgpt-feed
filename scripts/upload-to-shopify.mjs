@@ -3,6 +3,7 @@
 // the SHOPIFY_FEED_FILE_ID secret so future runs update the same file (same URL).
 
 import fs from "node:fs";
+import FormData from "form-data";
 
 const SHOP = process.env.SHOPIFY_SHOP;
 const CLIENT_ID = process.env.SHOPIFY_CLIENT_ID;
@@ -74,39 +75,18 @@ async function stagedUpload(fileSize) {
 }
 
 async function putFile(target, buffer) {
-  // Built manually rather than via the runtime's FormData: Google Cloud Storage's
-  // signed POST policy is strict about exact multipart byte layout, and undici's
-  // built-in FormData has been reported to trip SignatureDoesNotMatch against GCS.
-  const boundary = `----shopifyfeed${Date.now()}${Math.random().toString(16).slice(2)}`;
-  const parts = [];
-
-  for (const p of target.parameters) {
-    parts.push(
-      Buffer.from(
-        `--${boundary}\r\nContent-Disposition: form-data; name="${p.name}"\r\n\r\n${p.value}\r\n`,
-        "utf8"
-      )
-    );
-  }
-
-  parts.push(
-    Buffer.from(
-      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${FILENAME}"\r\nContent-Type: text/csv\r\n\r\n`,
-      "utf8"
-    )
-  );
-  parts.push(buffer);
-  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`, "utf8"));
-
-  const body = Buffer.concat(parts);
+  // Uses the 'form-data' package rather than hand-rolled multipart or the runtime's
+  // built-in FormData: Google Cloud Storage's POST policy signature check is strict,
+  // and 'form-data' + its own getHeaders()/getBuffer() is the combination confirmed
+  // to work against GCS-backed Shopify staged uploads.
+  const form = new FormData();
+  for (const p of target.parameters) form.append(p.name, p.value);
+  form.append("file", buffer, { filename: FILENAME, contentType: "text/csv" });
 
   const res = await fetch(target.url, {
     method: "POST",
-    headers: {
-      "Content-Type": `multipart/form-data; boundary=${boundary}`,
-      "Content-Length": String(body.length),
-    },
-    body,
+    headers: form.getHeaders(),
+    body: form.getBuffer(),
   });
   if (!res.ok) throw new Error(`Upload to staged target failed: ${res.status} ${await res.text()}`);
 }

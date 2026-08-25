@@ -3,7 +3,6 @@
 // the SHOPIFY_FEED_FILE_ID secret so future runs update the same file (same URL).
 
 import fs from "node:fs";
-import FormData from "form-data";
 
 const SHOP = process.env.SHOPIFY_SHOP;
 const CLIENT_ID = process.env.SHOPIFY_CLIENT_ID;
@@ -63,6 +62,7 @@ async function stagedUpload(fileSize) {
           filename: FILENAME,
           mimeType: "text/csv",
           resource: "FILE",
+          httpMethod: "PUT",
           fileSize: String(fileSize),
         },
       ],
@@ -75,18 +75,13 @@ async function stagedUpload(fileSize) {
 }
 
 async function putFile(target, buffer) {
-  // Uses the 'form-data' package rather than hand-rolled multipart or the runtime's
-  // built-in FormData: Google Cloud Storage's POST policy signature check is strict,
-  // and 'form-data' + its own getHeaders()/getBuffer() is the combination confirmed
-  // to work against GCS-backed Shopify staged uploads.
-  const form = new FormData();
-  for (const p of target.parameters) form.append(p.name, p.value);
-  form.append("file", buffer, { filename: FILENAME, contentType: "text/csv" });
-
+  // With httpMethod: PUT, the auth is baked into target.url's query string
+  // (Google V4 signed URL) rather than in multipart form fields, so this is a
+  // plain PUT of the raw bytes, no multipart encoding needed at all.
   const res = await fetch(target.url, {
-    method: "POST",
-    headers: form.getHeaders(),
-    body: form.getBuffer(),
+    method: "PUT",
+    headers: { "Content-Type": "text/csv" },
+    body: buffer,
   });
   if (!res.ok) throw new Error(`Upload to staged target failed: ${res.status} ${await res.text()}`);
 }
